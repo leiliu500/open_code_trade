@@ -46,6 +46,19 @@ void engine_apply_risk_multiplier_locked(Engine *G, double target, const char *n
 void engine_ai_log_reflection(Engine *G, const Reflection *r, const char *trigger,
                               const char *prompt_summary, const char *response_json, const char *error);
 void engine_periodic(Engine *G);
+
+/* Auto-tune / validation controller (called with engine lock held unless noted) */
+typedef struct {
+    int trades, wins;
+    double net, gross_bps, fee_bps, net_bps, win_sum, loss_sum;
+    int asset_trades[3], asset_wins[3];
+    double asset_net[3], asset_net_bps[3], asset_gross_bps[3], asset_fee_bps[3];
+} TuneMetrics;
+
+void engine_tune_metrics_locked(Engine *G, TuneMetrics *out);
+int engine_tune_apply_locked(Engine *G);
+void engine_tune_stop_locked(Engine *G);
+void engine_tune_set_ai_locked(Engine *G, int enabled);
 void engine_alert_locked(Engine *G, const char *severity, const char *source, const char *title, const char *fmt, ...);
 
 #endif

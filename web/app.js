@@ -7,7 +7,7 @@ const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 const nf0 = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const nf2 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-const TABS = ['overview', 'crypto', 'options', 'agents', 'trades', 'intelligence', 'system'];
+const TABS = ['overview', 'crypto', 'options', 'agents', 'trades', 'intelligence', 'tune', 'system'];
 function hashTab() {
   const h = (location.hash || '').replace(/^#/, '');
   return TABS.includes(h) ? h : 'overview';
@@ -430,6 +430,7 @@ function renderView(d) {
     case 'agents': html = renderAgents(d); break;
     case 'trades': html = renderTrades(d); break;
     case 'intelligence': html = renderIntelligence(d); break;
+    case 'tune': html = renderTune(d); break;
     case 'system': html = renderSystem(d); break;
     default: html = renderOverview(d);
   }
@@ -1176,6 +1177,113 @@ function renderSystem(d) {
 }
 
 /* ------------------------------------------------------------------ */
+/* AUTO-TUNE / VALIDATION                                              */
+/* ------------------------------------------------------------------ */
+
+function renderTune(d) {
+  const t = d.tune || {};
+  const active = !!t.active, passed = !!t.passed;
+  let status = 'Idle', badge = 'dim';
+  if (active && passed) { status = 'Gate passed'; badge = 'green'; }
+  else if (active && (t.adjustments || 0) >= 5) { status = 'Manual intervention'; badge = 'red'; }
+  else if (active && (t.trades || 0) >= 20) { status = 'Evaluating'; badge = 'amber'; }
+  else if (active) { status = 'Collecting baseline'; badge = 'blue'; }
+  else if (passed) { status = 'Passed (monitoring off)'; badge = 'green'; }
+
+  const assetRows = (t.assets || []).map(a => `<tr>
+    <td><b>${esc(a.asset)}</b></td>
+    <td class="num">${a.trades}</td>
+    <td class="num">${a.wins}</td>
+    <td class="num ${clsOf(a.net)}">${fmtUsdSigned(a.net)}</td>
+    <td class="num">${fmtBps(a.gross_bps)}</td>
+    <td class="num">${fmtBps(a.fee_bps)}</td>
+    <td class="num ${clsOf(a.net_bps)}">${fmtBps(a.net_bps)}</td>
+  </tr>`).join('') || '<tr><td colspan="7"><div class="empty">No baseline trades yet.</div></td></tr>';
+
+  const open = (d.assets || []).some(a => positionValue(a.position));
+  return `
+  <div class="ai-banner">
+    <div>
+      <div class="title">Automated conservative validation loop</div>
+      <div class="sub">Applies the validation preset, freezes AI auto-tuning, starts a fresh baseline, monitors net-of-cost expectancy, and performs bounded tightening steps (max 5) when the gate fails.</div>
+    </div>
+    <div class="actions">
+      <span class="badge ${badge}">${esc(status)}</span>
+    </div>
+  </div>
+
+  <div class="grid kpi-grid mt">
+    <div class="kpi ${passed ? 'green' : ''}"><div class="kpi-label">Baseline trades</div><div class="kpi-value">${t.trades || 0}</div><div class="kpi-sub">target ≥ 20 before auto-eval</div></div>
+    <div class="kpi ${clsOf(t.net)}"><div class="kpi-label">Net P&amp;L</div><div class="kpi-value ${clsOf(t.net)}">${fmtUsdSigned(t.net || 0)}</div><div class="kpi-sub">${t.wins || 0} wins</div></div>
+    <div class="kpi"><div class="kpi-label">Net expectancy</div><div class="kpi-value ${clsOf(t.net_bps)}">${fmtBps(t.net_bps || 0)}</div><div class="kpi-sub">per trade, after costs</div></div>
+    <div class="kpi"><div class="kpi-label">Gross / fee</div><div class="kpi-value">${fmtBps(t.gross_bps || 0)}</div><div class="kpi-sub">fees ${fmtBps(t.fee_bps || 0)} / trade</div></div>
+    <div class="kpi"><div class="kpi-label">Profit factor</div><div class="kpi-value">${isNum(t.profit_factor) ? t.profit_factor.toFixed(2) : '—'}</div><div class="kpi-sub">gate requires &gt; 1.20</div></div>
+    <div class="kpi purple"><div class="kpi-label">Auto-tighten steps</div><div class="kpi-value">${t.adjustments || 0} / 5</div><div class="kpi-sub">AI ${t.ai_frozen ? 'frozen' : 'enabled'}</div></div>
+  </div>
+
+  <div class="grid two-col mt">
+    <div class="panel">
+      <div class="panel-head"><div><div class="panel-title">Controls</div><div class="panel-sub">One-click runtime actions — source/build steps are pre-applied</div></div></div>
+      <div class="panel-body">
+        <div class="keyline" style="flex-wrap:wrap">
+          <button class="btn primary" data-action="tune-apply" ${open ? 'disabled title="Close all open positions first"' : ''}>Apply Conservative Preset &amp; Start Baseline</button>
+          <button class="btn" data-action="tune-freeze" ${t.ai_frozen ? 'disabled' : ''}>Freeze AI</button>
+          <button class="btn purple" data-action="tune-resume" ${!t.ai_frozen ? 'disabled' : ''}>Resume AI (slow)</button>
+          <button class="btn" data-action="tune-stop" ${!active ? 'disabled' : ''}>Stop Monitoring</button>
+        </div>
+        ${open ? '<div class="hint amber" style="margin-top:8px">Open positions detected. Wait for flat or close them before applying the preset.</div>' : ''}
+        <div class="stat-list" style="margin-top:14px">
+          <div class="stat-row"><span class="k">Baseline started</span><span class="v">${t.started_ns ? timeAgo(t.started_ns) : '—'}</span></div>
+          <div class="stat-row"><span class="k">Status</span><span class="v">${esc(status)}</span></div>
+          <div class="stat-row"><span class="k">AI state</span><span class="v ${t.ai_frozen ? 'amber' : 'pos'}">${t.ai_frozen ? 'FROZEN' : 'ENABLED'}</span></div>
+          <div class="stat-row"><span class="k">Risk multiplier</span><span class="v">×${(d.risk && d.risk.multiplier || 0).toFixed(2)}</span></div>
+        </div>
+        <div class="divider"></div>
+        <div class="hint">Apply preset requires flat books. It backs up current policies to <code>policies_backup</code>, resets all five policies to conservative defaults, sets risk multiplier 0.50, freezes AI, and persists policies to Postgres. Auto-tuning evaluates after ≥20 crypto trades and then every ≥15 new trades; failing baselines tighten losing assets by +0.20 cost multiple, +30s cooldown, +15s min hold, up to 5 steps.</div>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><div><div class="panel-title">Validation gate</div><div class="panel-sub">All must hold over the baseline window</div></div></div>
+      <div class="panel-body">
+        <div class="stat-list" style="margin-top:0">
+          <div class="stat-row"><span class="k">Net expectancy</span><span class="v ${(t.net_bps || 0) > 0 ? 'pos' : 'neg'}">${fmtBps(t.net_bps || 0)} ${((t.net_bps || 0) > 0) ? '✓' : '✗'} <span class="dim">(need &gt; 0)</span></span></div>
+          <div class="stat-row"><span class="k">Gross minus fees</span><span class="v ${((t.gross_bps || 0) - (t.fee_bps || 0)) > 2 ? 'pos' : 'neg'}">${fmtBps((t.gross_bps || 0) - (t.fee_bps || 0))} ${((t.gross_bps || 0) - (t.fee_bps || 0)) > 2 ? '✓' : '✗'} <span class="dim">(need &gt; +2 bps)</span></span></div>
+          <div class="stat-row"><span class="k">Profit factor</span><span class="v ${(t.profit_factor || 0) > 1.2 ? 'pos' : 'neg'}">${isNum(t.profit_factor) ? t.profit_factor.toFixed(2) : '—'} ${(t.profit_factor || 0) > 1.2 ? '✓' : '✗'} <span class="dim">(need &gt; 1.20)</span></div>
+          <div class="stat-row"><span class="k">Sample size</span><span class="v ${(t.trades || 0) >= 20 ? 'pos' : 'amber'}">${t.trades || 0} crypto trades ${(t.trades || 0) >= 20 ? '✓' : '…'} <span class="dim">(need ≥ 20)</span></span></div>
+        </div>
+        <div class="divider"></div>
+        <div class="hint">Gate pass only unlocks a continuation decision; it does not auto-scale size or guarantee future profit. If auto-tighten reaches 5 steps, monitoring stops and signals that signal/horizon/cost must be revisited manually.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel mt">
+    <div class="panel-head"><div><div class="panel-title">Crypto baseline by asset</div><div class="panel-sub">Closed trades since baseline start — gross, fees and net per trade</div></div></div>
+    <div class="panel-body flush"><div class="table-wrap"><table class="data">
+      <thead><tr><th>Asset</th><th class="num">Trades</th><th class="num">Wins</th><th class="num">Net P&amp;L</th><th class="num">Gross bps</th><th class="num">Fee bps</th><th class="num">Net bps</th></tr></thead>
+      <tbody>${assetRows}</tbody>
+    </table></div></div>
+  </div>
+
+  <div class="panel mt">
+    <div class="panel-head"><div><div class="panel-title">What the preset changes</div><div class="panel-sub">Current defaults applied to all five policies</div></div></div>
+    <div class="panel-body">
+      <div class="table-wrap"><table class="data compact">
+        <thead><tr><th>Asset</th><th class="num">Cost mult</th><th class="num">Expected move</th><th class="num">Exit thr</th><th class="num">Max hold</th><th class="num">Cooldown</th><th class="num">Min hold</th><th class="num">Probe window</th></tr></thead>
+        <tbody>
+          <tr><td><b>BTC</b></td><td class="num">2.00</td><td class="num">35 bps</td><td class="num">0.80</td><td class="num">600s</td><td class="num">150s</td><td class="num">180s</td><td class="num">900s</td></tr>
+          <tr><td><b>ETH</b></td><td class="num">2.00</td><td class="num">40 bps</td><td class="num">0.80</td><td class="num">540s</td><td class="num">150s</td><td class="num">160s</td><td class="num">900s</td></tr>
+          <tr><td><b>SOL</b></td><td class="num">2.20</td><td class="num">50 bps</td><td class="num">0.80</td><td class="num">420s</td><td class="num">180s</td><td class="num">140s</td><td class="num">900s</td></tr>
+          <tr><td><b>SPY/QQQ</b></td><td class="num">1.50</td><td class="num">20/28 bps</td><td class="num">0.26/0.25</td><td class="num">opt hold</td><td class="num">45/40s</td><td class="num">—</td><td class="num">300/270s</td></tr>
+        </tbody>
+      </table></div>
+      <div class="divider"></div>
+      <div class="hint">Crypto cost gate now includes live bid/ask spread; entries skip when spread &gt; 5 bps; probe size is 0.25×. Trailing exits are cost-aware and ratchet only after clearing round-trip fees + slippage.</div>
+    </div>
+  </div>`;
+}
+
+/* ------------------------------------------------------------------ */
 /* canvas charts                                                       */
 /* ------------------------------------------------------------------ */
 
@@ -1342,6 +1450,31 @@ async function triggerAI(kind) {
   }
 }
 
+async function tuneAction(action) {
+  const urls = {
+    'tune-apply': '/api/tune/apply',
+    'tune-freeze': '/api/tune/freeze',
+    'tune-resume': '/api/tune/resume',
+    'tune-stop': '/api/tune/stop',
+  };
+  const labels = {
+    'tune-apply': 'Conservative preset applied; baseline started',
+    'tune-freeze': 'AI auto-tuning frozen',
+    'tune-resume': 'AI auto-tuning resumed at slow intervals',
+    'tune-stop': 'Auto-tune monitoring stopped',
+  };
+  const url = urls[action];
+  if (!url) return;
+  try {
+    const res = await fetchJson(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    if (res && res.ok === false) throw new Error(res.error || 'action failed');
+    toast(labels[action] || 'Done');
+    setTimeout(poll, 300);
+  } catch (err) {
+    toast('Auto-tune action failed: ' + (err.message || 'unknown error'), true);
+  }
+}
+
 async function ackAll() {
   try {
     await fetchJson('/api/alerts/ack', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
@@ -1373,6 +1506,7 @@ document.addEventListener('click', ev => {
   if (actionEl) {
     const act = actionEl.dataset.action;
     if (act === 'trigger-ai') { triggerAI(actionEl.dataset.kind || 'strat'); return; }
+    if (act.indexOf('tune-') === 0) { tuneAction(act); return; }
     if (act === 'trade-filter') { state.tradeFilter = actionEl.dataset.filter || 'all'; if (state.data) renderView(state.data); return; }
     if (act === 'ack-all') { ackAll(); return; }
     if (act === 'open-alerts') { openDrawer(); return; }

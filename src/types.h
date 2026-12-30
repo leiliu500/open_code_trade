@@ -428,6 +428,13 @@ typedef struct {
     char ai_cli[512];
     int ai_risk_active;
 
+    /* Runtime auto-tune / validation controller */
+    int tune_active;
+    int tune_passed;
+    int tune_adjustments;
+    uint64_t tune_started_ns;
+    uint64_t tune_last_eval_seq;
+
     /* Option execution / data */
     int options_exec_alpaca;
     int options_data_ok;

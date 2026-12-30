@@ -661,7 +661,7 @@ static void crypto_open_locked(Engine *G, int asset, const StrategyState *st, do
     int probe = probe_due(G, p, now);
     double max_exp = G->crypto_equity * G->cfg->risk_crypto_max_exposure * G->risk_multiplier;
     double headroom = max_exp - crypto_exposure_locked(G);
-    double target = p->base_notional * arm_scale(p->arm) * G->risk_multiplier * (probe ? 0.45 : 1.0);
+    double target = p->base_notional * arm_scale(p->arm) * G->risk_multiplier * (probe ? 0.25 : 1.0);
     double per_asset_cap = G->crypto_equity * G->cfg->risk_crypto_max_exposure / 2.5;
     if (target > per_asset_cap) target = per_asset_cap;
     if (target > headroom) target = headroom;
@@ -749,7 +749,9 @@ static void eval_crypto_locked(Engine *G, int asset, uint64_t now) {
     double bid, ask, mid;
     asset_market(ai, &bid, &ask, &mid);
     if (mid <= 0.0) return;
-    double rt_cost = 2.0 * (G->cfg->crypto_fee_bps + G->cfg->crypto_slippage_bps);
+    double spread_bps = (bid > 0.0 && ask >= bid) ? (ask - bid) / ((bid + ask) * 0.5) * 10000.0 : 0.0;
+    if (spread_bps > 10.0) spread_bps = 10.0;
+    double rt_cost = 2.0 * (G->cfg->crypto_fee_bps + G->cfg->crypto_slippage_bps) + spread_bps;
     strategy_update(asset, st, &(Tick){
         .bid = ai->bid, .ask = ai->ask, .last = ai->last, .mark = ai->mark,
         .bid_qty = ai->bid_qty, .ask_qty = ai->ask_qty, .volume = ai->volume,
@@ -852,6 +854,11 @@ static void eval_crypto_locked(Engine *G, int asset, uint64_t now) {
         return;
     }
     double edge = fabs(score) * p->expected_move_bps;
+    if (st->spread_bps > 5.0) {
+        snprintf(st->block_reason, sizeof(st->block_reason), "spread %.2fbps too wide", st->spread_bps);
+        signal_log_locked(G, asset, ACT_HOLD, eff, edge, rt_cost, "wide spread", 0);
+        return;
+    }
     if (edge < rt_cost * p->cost_mult) {
         snprintf(st->block_reason, sizeof(st->block_reason), "edge %.1fbps below cost gate %.1fbps", edge, rt_cost * p->cost_mult);
         signal_log_locked(G, asset, ACT_HOLD, eff, edge, rt_cost, "cost gate", 0);
@@ -1561,6 +1568,183 @@ void engine_ai_log_reflection(Engine *G, const Reflection *r, const char *trigge
 }
 
 /* ------------------------------------------------------------------ */
+/* Auto-tune / validation controller                                   */
+/* ------------------------------------------------------------------ */
+
+static void tune_policy_preset(int asset, Policy *p) {
+    strategy_policy_default(asset, p);
+    if (asset == ASSET_BTC) {
+        p->cost_mult = 2.00; p->expected_move_bps = 35.0; p->exit_threshold = 0.80;
+        p->max_hold_s = 600.0; p->cooldown_s = 150.0; p->probe_after_s = 900.0; p->min_hold_s = 180.0;
+    } else if (asset == ASSET_ETH) {
+        p->cost_mult = 2.00; p->expected_move_bps = 40.0; p->exit_threshold = 0.80;
+        p->max_hold_s = 540.0; p->cooldown_s = 150.0; p->probe_after_s = 900.0; p->min_hold_s = 160.0;
+    } else if (asset == ASSET_SOL) {
+        p->cost_mult = 2.20; p->expected_move_bps = 50.0; p->exit_threshold = 0.80;
+        p->max_hold_s = 420.0; p->cooldown_s = 180.0; p->probe_after_s = 900.0; p->min_hold_s = 140.0;
+    } else {
+        p->cost_mult = 1.50;
+    }
+}
+
+static void tune_save_state(Engine *G, const char *event) {
+    char meta[384];
+    snprintf(meta, sizeof(meta),
+             "{\"active\":%s,\"passed\":%s,\"adjustments\":%d,\"started_ns\":%llu,\"event\":\"%s\"}",
+             G->tune_active ? "true" : "false", G->tune_passed ? "true" : "false",
+             G->tune_adjustments, (unsigned long long)G->tune_started_ns, event ? event : "");
+    db_save_system_state("auto_tune", meta);
+}
+
+void engine_tune_metrics_locked(Engine *G, TuneMetrics *out) {
+    memset(out, 0, sizeof(*out));
+    if (G->tune_started_ns == 0) return;
+    for (int i = 0; i < TRADES_MAX; i++) {
+        TradeRecord *t = &G->trades[i];
+        if (!t->seq || t->exit_ns < G->tune_started_ns) continue;
+        if (t->asset < 0 || t->asset >= 3) continue;
+        double notional = t->entry_notional > 1.0 ? t->entry_notional : 1.0;
+        double gb = t->pnl_gross / notional * 10000.0;
+        double fb = t->fees / notional * 10000.0;
+        double nb = t->pnl_net / notional * 10000.0;
+        out->trades++;
+        out->net += t->pnl_net;
+        out->gross_bps += gb;
+        out->fee_bps += fb;
+        out->net_bps += nb;
+        if (t->pnl_net > 0.0) { out->wins++; out->win_sum += t->pnl_net; }
+        else out->loss_sum += t->pnl_net;
+        int a = t->asset;
+        out->asset_trades[a]++;
+        out->asset_net[a] += t->pnl_net;
+        out->asset_net_bps[a] += nb;
+        out->asset_gross_bps[a] += gb;
+        out->asset_fee_bps[a] += fb;
+        if (t->pnl_net > 0.0) out->asset_wins[a]++;
+    }
+    if (out->trades > 0) {
+        double dn = (double)out->trades;
+        out->gross_bps /= dn; out->fee_bps /= dn; out->net_bps /= dn;
+    }
+    for (int a = 0; a < 3; a++) {
+        if (out->asset_trades[a] > 0) {
+            double dn = (double)out->asset_trades[a];
+            out->asset_net_bps[a] /= dn;
+            out->asset_gross_bps[a] /= dn;
+            out->asset_fee_bps[a] /= dn;
+        }
+    }
+}
+
+int engine_tune_apply_locked(Engine *G) {
+    for (int a = 0; a < ASSET_COUNT; a++) {
+        if (G->positions[a].status != POS_FLAT) return -1; /* close open positions first */
+    }
+    db_backup_policies();
+    uint64_t now = now_ns();
+    double now_s = (double)now / 1e9;
+    for (int a = 0; a < ASSET_COUNT; a++) {
+        tune_policy_preset(a, &G->policies[a]);
+        G->policies[a].last_trade_ns = now_s;
+        G->policies[a].last_update_ns = now_s;
+        G->policies[a].ai_influenced = 0;
+        snprintf(G->policies[a].last_ai_note, sizeof(G->policies[a].last_ai_note), "auto-tune conservative preset");
+        strategy_state_init(&G->states[a]);
+        db_save_policy(a, &G->policies[a]);
+    }
+    agents_init(G);
+    G->risk_multiplier = 0.50;
+    G->tune_active = 1;
+    G->tune_passed = 0;
+    G->tune_adjustments = 0;
+    G->tune_started_ns = now;
+    G->tune_last_eval_seq = G->trade_seq;
+    G->ai_enabled = 0;
+    G->cfg->ai_enabled = 0;
+    G->cfg->ai_reflect_interval_sec = 1800;
+    G->cfg->ai_risk_interval_sec = 900;
+    alert_add_locked(G, "info", "auto-tune", "Conservative preset applied",
+                     "Policies reset to validation defaults; risk multiplier 0.50; AI frozen; baseline started. Spread included in crypto cost gate; probe size 0.25x.");
+    tune_save_state(G, "preset_applied");
+    return 0;
+}
+
+void engine_tune_stop_locked(Engine *G) {
+    if (!G->tune_active && G->tune_started_ns == 0) return;
+    G->tune_active = 0;
+    alert_add_locked(G, "info", "auto-tune", "Auto-tune monitoring stopped",
+                     "Policies and AI state unchanged; baseline metrics remain visible.");
+    tune_save_state(G, "stopped");
+}
+
+void engine_tune_set_ai_locked(Engine *G, int enabled) {
+    G->ai_enabled = enabled ? 1 : 0;
+    G->cfg->ai_enabled = G->ai_enabled;
+    if (enabled) {
+        G->cfg->ai_reflect_interval_sec = 1800;
+        G->cfg->ai_risk_interval_sec = 900;
+    }
+    alert_add_locked(G, "info", "auto-tune", enabled ? "AI auto-tuning resumed" : "AI auto-tuning frozen",
+                     enabled ? "Strategist interval 1800s; Risk Critic interval 900s." : "Scheduled AI reflections paused at runtime.");
+    tune_save_state(G, enabled ? "ai_resumed" : "ai_frozen");
+}
+
+static void engine_tune_auto_locked(Engine *G, uint64_t now) {
+    if (!G->tune_active || G->tune_passed) return;
+    TuneMetrics m;
+    engine_tune_metrics_locked(G, &m);
+    if (m.trades < 20) return;
+    if (G->trade_seq - G->tune_last_eval_seq < 15) return;
+    double pf = m.loss_sum < 0.0 ? m.win_sum / (-m.loss_sum) : (m.win_sum > 0.0 ? 99.0 : 0.0);
+    int pass = m.net_bps > 0.0 && m.gross_bps > m.fee_bps + 2.0 && pf > 1.2;
+    if (pass) {
+        G->tune_passed = 1;
+        char msg[256];
+        snprintf(msg, sizeof(msg), "%d crypto trades: net %.2f bps/trade, gross %.2f vs fees %.2f bps, PF %.2f. Gate passed; keep size conservative and continue sampling.",
+                 m.trades, m.net_bps, m.gross_bps, m.fee_bps, pf);
+        alert_add_locked(G, "success", "auto-tune", "Validation gate passed", "%s", msg);
+        tune_save_state(G, "gate_passed");
+        return;
+    }
+    if (G->tune_adjustments >= 5) {
+        G->tune_active = 0;
+        alert_add_locked(G, "warning", "auto-tune", "Auto-tune needs manual intervention",
+                         "Five bounded tightening steps did not produce positive net expectancy (%d trades, net %.2f bps/trade). Improve signal/horizon or disable an asset manually.",
+                         m.trades, m.net_bps);
+        tune_save_state(G, "manual_intervention");
+        return;
+    }
+    int changed = 0;
+    char detail[320]; size_t off = 0;
+    for (int a = 0; a < 3; a++) {
+        if (m.asset_trades[a] < 5 || m.asset_net_bps[a] >= 0.0) continue;
+        Policy *p = &G->policies[a];
+        double old_cm = p->cost_mult;
+        if (p->cost_mult < 3.5) p->cost_mult = fmin(3.5, p->cost_mult + 0.20);
+        if (p->cooldown_s < 600.0) p->cooldown_s = fmin(600.0, p->cooldown_s + 30.0);
+        if (p->min_hold_s < 300.0) p->min_hold_s = fmin(300.0, p->min_hold_s + 15.0);
+        p->version++;
+        snprintf(p->last_ai_note, sizeof(p->last_ai_note), "auto-tune tighten: baseline negative");
+        db_save_policy(a, p);
+        changed = 1;
+        if (off + 96 < sizeof(detail))
+            off += (size_t)snprintf(detail + off, sizeof(detail) - off, "%s%s cost_mult %.2f->%.2f",
+                                    off ? "; " : "", g_assets[a], old_cm, p->cost_mult);
+    }
+    if (changed) {
+        G->tune_adjustments++;
+        G->tune_started_ns = now;
+        G->tune_last_eval_seq = G->trade_seq;
+        alert_add_locked(G, "warning", "auto-tune", "Auto-tune tightened risk",
+                         "Baseline gate failed (%d trades, net %.2f bps/trade, gross %.2f vs fees %.2f bps). Bounded step %d/5: %s. Baseline restarted.",
+                         m.trades, m.net_bps, m.gross_bps, m.fee_bps, G->tune_adjustments, detail);
+        tune_save_state(G, "tightened");
+    } else {
+        G->tune_last_eval_seq = G->trade_seq;
+    }
+}
+
+/* ------------------------------------------------------------------ */
 /* Periodic maintenance                                                */
 /* ------------------------------------------------------------------ */
 
@@ -1609,6 +1793,7 @@ void engine_periodic(Engine *G) {
                  G->market_open ? "true" : "false", G->halt_new_entries ? "true" : "false");
         db_save_system_state("engine_summary", meta);
     }
+    engine_tune_auto_locked(G, now);
     pthread_mutex_unlock(&G->mu);
 }
 

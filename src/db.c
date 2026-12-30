@@ -251,6 +251,13 @@ void db_save_policy(int asset, const Policy *p) {
     enqueue_sb(&sb);
 }
 
+void db_backup_policies(void) {
+    StrBuf sb;
+    sb_init(&sb);
+    sb_append(&sb, "DROP TABLE IF EXISTS policies_backup; CREATE TABLE policies_backup AS TABLE policies;");
+    enqueue_sb(&sb);
+}
+
 void db_save_agent_perf(const Agent *a) {
     StrBuf sb; sb_init(&sb);
     sb_append(&sb, "INSERT INTO agent_performance(agent,kind,runs,trades,wins,losses,gross_pnl,net_pnl,fees,avg_latency_us,max_drawdown,last_summary,updated_at) VALUES (");

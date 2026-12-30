@@ -441,6 +441,41 @@ static void build_state_json(Engine *G, StrBuf *sb) {
     ja_iso(sb, "last_risk_iso", G->ai_last_risk_ns);
     sb_append(sb, "},");
 
+    /* auto-tune / validation snapshot */
+    {
+        TuneMetrics tm;
+        engine_tune_metrics_locked(G, &tm);
+        double pf = tm.loss_sum < 0.0 ? tm.win_sum / (-tm.loss_sum) : (tm.win_sum > 0.0 ? 99.0 : 0.0);
+        sb_append(sb, "\"tune\":{");
+        ja_key_bool(sb, "active", G->tune_active); sb_append(sb, ",");
+        ja_key_bool(sb, "passed", G->tune_passed); sb_append(sb, ",");
+        ja_key_int(sb, "adjustments", G->tune_adjustments); sb_append(sb, ",");
+        sb_printf(sb, "\"started_ns\":%llu,", (unsigned long long)G->tune_started_ns);
+        ja_iso(sb, "started_iso", G->tune_started_ns); sb_append(sb, ",");
+        ja_key_int(sb, "trades", tm.trades); sb_append(sb, ",");
+        ja_key_int(sb, "wins", tm.wins); sb_append(sb, ",");
+        ja_key_num(sb, "net", tm.net); sb_append(sb, ",");
+        ja_key_num(sb, "gross_bps", tm.gross_bps); sb_append(sb, ",");
+        ja_key_num(sb, "fee_bps", tm.fee_bps); sb_append(sb, ",");
+        ja_key_num(sb, "net_bps", tm.net_bps); sb_append(sb, ",");
+        ja_key_num(sb, "profit_factor", pf); sb_append(sb, ",");
+        ja_key_bool(sb, "ai_frozen", !G->ai_enabled); sb_append(sb, ",");
+        sb_append(sb, "\"assets\":[");
+        for (int a = 0; a < 3; a++) {
+            if (a) sb_append(sb, ",");
+            sb_append(sb, "{");
+            ja_key_str(sb, "asset", g_assets[a]); sb_append(sb, ",");
+            ja_key_int(sb, "trades", tm.asset_trades[a]); sb_append(sb, ",");
+            ja_key_int(sb, "wins", tm.asset_wins[a]); sb_append(sb, ",");
+            ja_key_num(sb, "net", tm.asset_net[a]); sb_append(sb, ",");
+            ja_key_num(sb, "net_bps", tm.asset_net_bps[a]); sb_append(sb, ",");
+            ja_key_num(sb, "gross_bps", tm.asset_gross_bps[a]); sb_append(sb, ",");
+            ja_key_num(sb, "fee_bps", tm.asset_fee_bps[a]);
+            sb_append(sb, "}");
+        }
+        sb_append(sb, "]},");
+    }
+
     /* latency/cost */
     sb_append(sb, "\"latency\":{");
     ja_key_num(sb, "engine_ema_us", G->latency_ema_us); sb_append(sb, ",");
@@ -817,6 +852,37 @@ static void handle_http(int fd, Engine *G) {
             for (int i = 0; i < ALERTS_MAX; i++) G->alerts[i].acknowledged = 1;
             pthread_mutex_unlock(&G->mu);
             send_json_str(fd, 200, "{\"ok\":true}");
+            return;
+        }
+        if (strcmp(path, "/api/tune/apply") == 0) {
+            pthread_mutex_lock(&G->mu);
+            int rc = engine_tune_apply_locked(G);
+            pthread_mutex_unlock(&G->mu);
+            if (rc == 0)
+                send_json_str(fd, 200, "{\"ok\":true,\"preset\":\"conservative_validation\",\"baseline_started\":true,\"ai_frozen\":true}");
+            else
+                send_json_str(fd, 400, "{\"ok\":false,\"error\":\"close all open positions before applying preset\"}");
+            return;
+        }
+        if (strcmp(path, "/api/tune/freeze") == 0) {
+            pthread_mutex_lock(&G->mu);
+            engine_tune_set_ai_locked(G, 0);
+            pthread_mutex_unlock(&G->mu);
+            send_json_str(fd, 200, "{\"ok\":true,\"ai_enabled\":false}");
+            return;
+        }
+        if (strcmp(path, "/api/tune/resume") == 0) {
+            pthread_mutex_lock(&G->mu);
+            engine_tune_set_ai_locked(G, 1);
+            pthread_mutex_unlock(&G->mu);
+            send_json_str(fd, 200, "{\"ok\":true,\"ai_enabled\":true,\"reflect_interval_sec\":1800,\"risk_interval_sec\":900}");
+            return;
+        }
+        if (strcmp(path, "/api/tune/stop") == 0) {
+            pthread_mutex_lock(&G->mu);
+            engine_tune_stop_locked(G);
+            pthread_mutex_unlock(&G->mu);
+            send_json_str(fd, 200, "{\"ok\":true,\"tune_active\":false}");
             return;
         }
         send_json_str(fd, 404, "{\"error\":\"unknown endpoint\"}");

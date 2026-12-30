@@ -57,19 +57,21 @@ static void append_asset_context(Engine *G, StrBuf *sb, int a) {
 }
 
 static void append_trade_history(Engine *G, StrBuf *sb, int max_n) {
-    int n = G->trade_count < max_n ? G->trade_count : max_n;
     sb_append(sb, "  [");
-    for (int k = 0; k < n; k++) {
+    int emitted = 0;
+    for (int k = 0; k < G->trade_count && emitted < max_n; k++) {
         int idx = (G->trade_head - 1 - k + TRADES_MAX * 2) % TRADES_MAX;
         TradeRecord *t = &G->trades[idx];
+        if (G->tune_active && t->exit_ns < G->tune_started_ns) continue;
         sb_printf(sb,
                   "%s{\"asset\":\"%s\",\"side\":\"%s\",\"qty\":%.6g,\"entry\":%.6g,\"exit\":%.6g,"
                   "\"net_pnl\":%.2f,\"fees\":%.2f,\"return_pct\":%.2f,\"reason\":\"%s\",\"probe\":%s,\"hold_ms\":%llu,"
                   "\"entry_score\":%.3f,\"exit_score\":%.3f,\"regime\":%d,\"option\":\"%s\"}",
-                  k ? "," : "", t->asset_name, t->side > 0 ? "LONG" : "SHORT", t->qty,
+                  emitted ? "," : "", t->asset_name, t->side > 0 ? "LONG" : "SHORT", t->qty,
                   t->entry_price, t->exit_price, t->pnl_net, t->fees, t->return_pct,
                   t->exit_reason, t->probe ? "true" : "false", (unsigned long long)t->hold_ms,
                   t->entry_score, t->exit_score, t->regime, t->option_symbol);
+        emitted++;
     }
     sb_append(sb, "]\n");
 }

@@ -29,6 +29,7 @@ void db_save_memory(const char *agent, const char *type, const char *content,
 void db_save_reflection(const Reflection *r, const char *trigger,
                         const char *prompt_summary, const char *response_json, const char *error);
 void db_save_policy(int asset, const Policy *p);
+void db_backup_policies(void);
 void db_save_agent_perf(const Agent *a);
 void db_save_contract(int asset, const OptionContract *c);
 void db_save_system_state(const char *key, const char *json);
