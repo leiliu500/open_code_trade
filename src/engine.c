@@ -839,6 +839,10 @@ static void eval_crypto_locked(Engine *G, int asset, uint64_t now) {
     }
     if (pos->status != POS_FLAT) return;
 
+    if (G->tune_pending) {
+        snprintf(st->block_reason, sizeof(st->block_reason), "queued preset: waiting for positions to flatten");
+        return;
+    }
     double idle = (double)now / 1e9 - p->last_trade_ns;
     if (idle < p->cooldown_s) {
         snprintf(st->block_reason, sizeof(st->block_reason), "cooldown %.1fs", p->cooldown_s - idle);
@@ -1061,6 +1065,10 @@ static void eval_option_locked(Engine *G, int asset, uint64_t now) {
     }
     if (pos->status != POS_FLAT) return;
 
+    if (G->tune_pending) {
+        snprintf(st->block_reason, sizeof(st->block_reason), "queued preset: waiting for positions to flatten");
+        return;
+    }
     if (!G->market_open) {
         snprintf(st->block_reason, sizeof(st->block_reason), "US options market closed");
         return;
@@ -1587,11 +1595,19 @@ static void tune_policy_preset(int asset, Policy *p) {
     }
 }
 
+static int tune_positions_flat(const Engine *G) {
+    for (int a = 0; a < ASSET_COUNT; a++) {
+        if (G->positions[a].status != POS_FLAT) return 0;
+    }
+    return 1;
+}
+
 static void tune_save_state(Engine *G, const char *event) {
     char meta[384];
     snprintf(meta, sizeof(meta),
-             "{\"active\":%s,\"passed\":%s,\"adjustments\":%d,\"started_ns\":%llu,\"event\":\"%s\"}",
-             G->tune_active ? "true" : "false", G->tune_passed ? "true" : "false",
+             "{\"active\":%s,\"pending\":%s,\"passed\":%s,\"adjustments\":%d,\"started_ns\":%llu,\"event\":\"%s\"}",
+             G->tune_active ? "true" : "false", G->tune_pending ? "true" : "false",
+             G->tune_passed ? "true" : "false",
              G->tune_adjustments, (unsigned long long)G->tune_started_ns, event ? event : "");
     db_save_system_state("auto_tune", meta);
 }
@@ -1637,12 +1653,19 @@ void engine_tune_metrics_locked(Engine *G, TuneMetrics *out) {
 }
 
 int engine_tune_apply_locked(Engine *G) {
-    for (int a = 0; a < ASSET_COUNT; a++) {
-        if (G->positions[a].status != POS_FLAT) return -1; /* close open positions first */
+    if (!tune_positions_flat(G)) {
+        if (!G->tune_pending) {
+            G->tune_pending = 1;
+            alert_add_locked(G, "info", "auto-tune", "Preset queued; draining positions",
+                             "New entries are paused. Existing positions will continue normal exit management; the preset and baseline will start when all positions are flat.");
+            tune_save_state(G, "queued_until_flat");
+        }
+        return 1;
     }
     db_backup_policies();
     uint64_t now = now_ns();
     double now_s = (double)now / 1e9;
+    G->tune_pending = 0;
     for (int a = 0; a < ASSET_COUNT; a++) {
         tune_policy_preset(a, &G->policies[a]);
         G->policies[a].last_trade_ns = now_s;
@@ -1670,11 +1693,15 @@ int engine_tune_apply_locked(Engine *G) {
 }
 
 void engine_tune_stop_locked(Engine *G) {
-    if (!G->tune_active && G->tune_started_ns == 0) return;
+    if (!G->tune_active && !G->tune_pending && G->tune_started_ns == 0) return;
+    int was_pending = G->tune_pending;
+    G->tune_pending = 0;
     G->tune_active = 0;
-    alert_add_locked(G, "info", "auto-tune", "Auto-tune monitoring stopped",
-                     "Policies and AI state unchanged; baseline metrics remain visible.");
-    tune_save_state(G, "stopped");
+    alert_add_locked(G, "info", "auto-tune",
+                     was_pending ? "Queued baseline cancelled" : "Auto-tune monitoring stopped",
+                     was_pending ? "The preset was not applied and new entries are permitted again."
+                                 : "Policies and AI state unchanged; baseline metrics remain visible.");
+    tune_save_state(G, was_pending ? "queue_cancelled" : "stopped");
 }
 
 void engine_tune_set_ai_locked(Engine *G, int enabled) {
@@ -1792,6 +1819,9 @@ void engine_periodic(Engine *G) {
                  G->crypto_realized, G->options_realized, G->risk_multiplier,
                  G->market_open ? "true" : "false", G->halt_new_entries ? "true" : "false");
         db_save_system_state("engine_summary", meta);
+    }
+    if (G->tune_pending && tune_positions_flat(G)) {
+        engine_tune_apply_locked(G);
     }
     engine_tune_auto_locked(G, now);
     pthread_mutex_unlock(&G->mu);

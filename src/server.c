@@ -448,6 +448,7 @@ static void build_state_json(Engine *G, StrBuf *sb) {
         double pf = tm.loss_sum < 0.0 ? tm.win_sum / (-tm.loss_sum) : (tm.win_sum > 0.0 ? 99.0 : 0.0);
         sb_append(sb, "\"tune\":{");
         ja_key_bool(sb, "active", G->tune_active); sb_append(sb, ",");
+        ja_key_bool(sb, "pending", G->tune_pending); sb_append(sb, ",");
         ja_key_bool(sb, "passed", G->tune_passed); sb_append(sb, ",");
         ja_key_int(sb, "adjustments", G->tune_adjustments); sb_append(sb, ",");
         sb_printf(sb, "\"started_ns\":%llu,", (unsigned long long)G->tune_started_ns);
@@ -860,8 +861,10 @@ static void handle_http(int fd, Engine *G) {
             pthread_mutex_unlock(&G->mu);
             if (rc == 0)
                 send_json_str(fd, 200, "{\"ok\":true,\"preset\":\"conservative_validation\",\"baseline_started\":true,\"ai_frozen\":true}");
+            else if (rc == 1)
+                send_json_str(fd, 200, "{\"ok\":true,\"pending\":true,\"message\":\"New entries paused; preset will apply when positions are flat.\"}");
             else
-                send_json_str(fd, 400, "{\"ok\":false,\"error\":\"close all open positions before applying preset\"}");
+                send_json_str(fd, 500, "{\"ok\":false,\"error\":\"failed to queue or apply preset\"}");
             return;
         }
         if (strcmp(path, "/api/tune/freeze") == 0) {

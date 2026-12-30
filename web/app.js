@@ -1182,9 +1182,11 @@ function renderSystem(d) {
 
 function renderTune(d) {
   const t = d.tune || {};
+  const pending = !!t.pending;
   const active = !!t.active, passed = !!t.passed;
   let status = 'Idle', badge = 'dim';
-  if (active && passed) { status = 'Gate passed'; badge = 'green'; }
+  if (pending) { status = 'Waiting for positions to flatten'; badge = 'amber'; }
+  else if (active && passed) { status = 'Gate passed'; badge = 'green'; }
   else if (active && (t.adjustments || 0) >= 5) { status = 'Manual intervention'; badge = 'red'; }
   else if (active && (t.trades || 0) >= 20) { status = 'Evaluating'; badge = 'amber'; }
   else if (active) { status = 'Collecting baseline'; badge = 'blue'; }
@@ -1226,12 +1228,14 @@ function renderTune(d) {
       <div class="panel-head"><div><div class="panel-title">Controls</div><div class="panel-sub">One-click runtime actions — source/build steps are pre-applied</div></div></div>
       <div class="panel-body">
         <div class="keyline" style="flex-wrap:wrap">
-          <button class="btn primary" data-action="tune-apply" ${open ? 'disabled title="Close all open positions first"' : ''}>Apply Conservative Preset &amp; Start Baseline</button>
+          <button class="btn primary" data-action="tune-apply" ${pending ? 'disabled' : ''}>${pending ? 'Preset Queued — Waiting for Flat' : 'Apply Conservative Preset &amp; Start Baseline'}</button>
           <button class="btn" data-action="tune-freeze" ${t.ai_frozen ? 'disabled' : ''}>Freeze AI</button>
           <button class="btn purple" data-action="tune-resume" ${!t.ai_frozen ? 'disabled' : ''}>Resume AI (slow)</button>
-          <button class="btn" data-action="tune-stop" ${!active ? 'disabled' : ''}>Stop Monitoring</button>
+          <button class="btn" data-action="tune-stop" ${!active && !pending ? 'disabled' : ''}>${pending ? 'Cancel Queued Apply' : 'Stop Monitoring'}</button>
         </div>
-        ${open ? '<div class="hint amber" style="margin-top:8px">Open positions detected. Wait for flat or close them before applying the preset.</div>' : ''}
+        ${pending
+          ? '<div class="hint amber" style="margin-top:8px">New entries are paused while current positions continue normal exit management. The preset and baseline start automatically once all positions are flat.</div>'
+          : (open ? '<div class="hint amber" style="margin-top:8px">Open positions detected. Applying now queues the preset, pauses new entries, and waits for current positions to exit normally.</div>' : '')}
         <div class="stat-list" style="margin-top:14px">
           <div class="stat-row"><span class="k">Baseline started</span><span class="v">${t.started_ns ? timeAgo(t.started_ns) : '—'}</span></div>
           <div class="stat-row"><span class="k">Status</span><span class="v">${esc(status)}</span></div>
@@ -1239,7 +1243,7 @@ function renderTune(d) {
           <div class="stat-row"><span class="k">Risk multiplier</span><span class="v">×${(d.risk && d.risk.multiplier || 0).toFixed(2)}</span></div>
         </div>
         <div class="divider"></div>
-        <div class="hint">Apply preset requires flat books. It backs up current policies to <code>policies_backup</code>, resets all five policies to conservative defaults, sets risk multiplier 0.50, freezes AI, and persists policies to Postgres. Auto-tuning evaluates after ≥20 crypto trades and then every ≥15 new trades; failing baselines tighten losing assets by +0.20 cost multiple, +30s cooldown, +15s min hold, up to 5 steps.</div>
+        <div class="hint">If positions are open, applying queues the preset, pauses new entries, and lets existing positions exit normally. Once flat, it backs up current policies to <code>policies_backup</code>, resets all five policies to conservative defaults, sets risk multiplier 0.50, freezes AI, and starts the baseline. Auto-tuning evaluates after ≥20 crypto trades and then every ≥15 new trades; failing baselines tighten losing assets by +0.20 cost multiple, +30s cooldown, +15s min hold, up to 5 steps.</div>
       </div>
     </div>
     <div class="panel">
@@ -1468,7 +1472,9 @@ async function tuneAction(action) {
   try {
     const res = await fetchJson(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     if (res && res.ok === false) throw new Error(res.error || 'action failed');
-    toast(labels[action] || 'Done');
+    toast(action === 'tune-apply' && res && res.pending
+      ? 'Preset queued; new entries paused until positions exit'
+      : (labels[action] || 'Done'));
     setTimeout(poll, 300);
   } catch (err) {
     toast('Auto-tune action failed: ' + (err.message || 'unknown error'), true);

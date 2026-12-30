@@ -430,6 +430,7 @@ typedef struct {
 
     /* Runtime auto-tune / validation controller */
     int tune_active;
+    int tune_pending;
     int tune_passed;
     int tune_adjustments;
     uint64_t tune_started_ns;
