@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KESTREL — Trading Intelligence Console</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1220'/%3E%3Cpath d='M14 42L26 22l8 12 6-9 10 17' fill='none' stroke='%2338bdf8' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='48' cy='18' r='4' fill='%2322c55e'/%3E%3C/svg%3E">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark">
+      <svg viewBox="0 0 64 64" width="34" height="34" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#0f1a2b"/><path d="M14 42L26 22l8 12 6-9 10 17" fill="none" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="48" cy="18" r="4" fill="#22c55e"/></svg>
+    </div>
+    <div>
+      <div class="brand-name">KESTREL <span class="brand-ver" id="top-version">v2</span></div>
+      <div class="brand-sub" id="top-sub">Real-time crypto perps + options intelligence</div>
+    </div>
+  </div>
+  <div class="top-chips" id="top-chips"></div>
+  <div class="top-right">
+    <div class="top-equity">
+      <div class="top-equity-label">Total equity</div>
+      <div class="top-equity-value" id="top-equity">—</div>
+      <div class="top-equity-delta" id="top-pnl">—</div>
+    </div>
+    <button class="bell-btn" id="bell-btn" type="button" aria-label="Alerts">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+      <span class="bell-count hidden" id="bell-count">0</span>
+    </button>
+    <div class="live-dot" id="live-dot" title="Live connection status"><span></span></div>
+  </div>
+</header>
+
+<div class="ticker-strip" id="ticker-strip"></div>
+
+<nav class="tabs" id="tabs" role="tablist">
+  <button class="tab active" data-tab="overview" role="tab">Overview</button>
+  <button class="tab" data-tab="crypto" role="tab"><span class="dot crypto-dot"></span>Crypto</button>
+  <button class="tab" data-tab="options" role="tab"><span class="dot options-dot"></span>Options</button>
+  <button class="tab" data-tab="agents" role="tab">Agents</button>
+  <button class="tab" data-tab="trades" role="tab">Trades</button>
+  <button class="tab" data-tab="intelligence" role="tab">Intelligence</button>
+  <button class="tab" data-tab="system" role="tab">System &amp; Alerts</button>
+</nav>
+
+<main id="view" class="view">
+  <div class="loading">Connecting to KESTREL engine…</div>
+</main>
+
+<aside class="alert-drawer" id="alert-drawer" aria-hidden="true">
+  <div class="drawer-head">
+    <div>
+      <div class="drawer-title">Alerts</div>
+      <div class="drawer-sub" id="drawer-sub">—</div>
+    </div>
+    <div class="drawer-actions">
+      <button class="btn btn-sm" id="ack-all-btn" type="button">Mark all read</button>
+      <button class="icon-btn" id="drawer-close" type="button" aria-label="Close alerts">✕</button>
+    </div>
+  </div>
+  <div class="drawer-body" id="drawer-body"></div>
+</aside>
+<div class="drawer-backdrop" id="drawer-backdrop"></div>
+
+<div class="toast-wrap" id="toast-wrap"></div>
+<script src="/app.js"></script>
+</body>
+</html>

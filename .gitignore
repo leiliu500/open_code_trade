@@ -1,0 +1,20 @@
+# secrets / local environment
+.env
+*.log
+logs/
+run/
+tmp/
+
+# local postgres cluster
+.pgdata/
+.pgdata-*/
+
+# build artifacts
+build/
+*.o
+*.dSYM/
+kestrel
+
+# editor / OS
+.DS_Store
+*.swp
