@@ -30,6 +30,9 @@ void engine_feed_set_connected(Engine *G, int idx, int connected, const char *su
 void engine_feed_set_error(Engine *G, int idx, const char *err, int is_reconnect);
 void engine_feed_note_msg(Engine *G, int idx);
 
+double engine_crypto_trail_stop(int side, double entry, double best, double trail_bps,
+                                double rt_cost, int *armed);
+double engine_crypto_position_unrealized_locked(Engine *G, int asset);
 double engine_crypto_unrealized_locked(Engine *G);
 double engine_options_unrealized_locked(Engine *G);
 double engine_crypto_equity_locked(Engine *G);

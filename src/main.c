@@ -207,6 +207,26 @@ static void selftest_strategies(void) {
     }
 }
 
+static void selftest_profit_protection(void) {
+    printf("\n== Cost-aware profit protection ==\n");
+    double rt = 11.0; /* 5 bps fee + 0.5 bps slippage per side */
+    int armed = 0;
+    double stop = engine_crypto_trail_stop(1, 100.00, 100.10, 20.0, rt, &armed);
+    check(!armed && stop == 0.0, "LONG +10bps excursion not yet net-profitable after %.1fbps round-trip cost", rt);
+    stop = engine_crypto_trail_stop(1, 100.00, 100.20, 20.0, rt, &armed);
+    check(armed && stop > 100.00, "LONG trail locks above entry (%.4f > 100.00)", stop);
+    check(((stop / 100.00 - 1.0) * 10000.0) - rt > 0.0,
+          "LONG lock %.1fbps clears the %.1fbps round-trip cost gate",
+          (stop / 100.00 - 1.0) * 10000.0, rt);
+    stop = engine_crypto_trail_stop(-1, 100.00, 99.90, 20.0, rt, &armed);
+    check(!armed && stop == 0.0, "SHORT +10bps excursion not yet net-profitable after cost");
+    stop = engine_crypto_trail_stop(-1, 100.00, 99.80, 20.0, rt, &armed);
+    check(armed && stop < 100.00, "SHORT trail locks below entry (%.4f < 100.00)", stop);
+    check(((1.0 - stop / 100.00) * 10000.0) - rt > 0.0,
+          "SHORT lock %.1fbps clears round-trip cost",
+          (1.0 - stop / 100.00) * 10000.0);
+}
+
 static void selftest_costs(void) {
     printf("\n== Net-of-cost math ==\n");
     /* Crypto: 5 bps fee per side + 0.5 bps slippage per side => ~11 bps round trip */
@@ -238,6 +258,7 @@ static int run_selftest(void) {
     printf("KESTREL %s self-test\n", KESTREL_VERSION);
     selftest_strategy_json_msgpack();
     selftest_strategies();
+    selftest_profit_protection();
     selftest_costs();
     printf("\n========================================\n");
     printf("SELF-TEST: %d passed, %d failed\n", g_tests_passed, g_tests_failed);

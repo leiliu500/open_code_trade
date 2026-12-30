@@ -97,10 +97,10 @@ static void emit_position(StrBuf *sb, Engine *G, int asset, uint64_t now) {
         AssetInfo *ai = &G->assets[asset];
         mark = asset_mid(ai);
         if (mark <= 0) mark = p->entry_price;
-        unreal = (mark - p->entry_price) * p->qty * (p->side > 0 ? 1.0 : -1.0) - p->fees_entry;
+        unreal = engine_crypto_position_unrealized_locked(G, asset);
     } else {
         mark = p->mark_price > 0 ? p->mark_price : p->entry_price;
-        unreal = (mark - p->entry_price) * 100.0 * p->qty * (p->side >= 0 ? 1.0 : -1.0) - p->fees_entry;
+        unreal = (mark - p->entry_price) * 100.0 * p->qty * (p->side >= 0 ? 1.0 : -1.0) - 2.0 * p->fees_entry;
     }
     double notional = asset < 3 ? mark * p->qty : mark * 100.0 * p->qty;
     sb_append(sb, "{");

@@ -725,6 +725,21 @@ static void crypto_open_locked(Engine *G, int asset, const StrategyState *st, do
          g_assets[asset], dir > 0 ? "LONG" : "SHORT", qty, fill, score, threshold, probe ? " PROBE" : "");
 }
 
+double engine_crypto_trail_stop(int side, double entry, double best, double trail_bps,
+                                double rt_cost, int *armed) {
+    if (armed) *armed = 0;
+    if (entry <= 0.0 || best <= 0.0) return 0.0;
+    double best_fav_bps = side > 0 ? (best / entry - 1.0) * 10000.0
+                                   : (1.0 - best / entry) * 10000.0;
+    double arm_bps = rt_cost + 2.5;
+    double lock_bps = rt_cost + 2.0;
+    if (best_fav_bps < arm_bps) return 0.0;
+    if (armed) *armed = 1;
+    if (side > 0)
+        return fmax(best * (1.0 - trail_bps / 10000.0), entry * (1.0 + lock_bps / 10000.0));
+    return fmin(best * (1.0 + trail_bps / 10000.0), entry * (1.0 - lock_bps / 10000.0));
+}
+
 static void eval_crypto_locked(Engine *G, int asset, uint64_t now) {
     AssetInfo *ai = &G->assets[asset];
     StrategyState *st = &G->states[asset];
@@ -760,6 +775,15 @@ static void eval_crypto_locked(Engine *G, int asset, uint64_t now) {
         double stop_eff = pos->stop_price;
         double trail_bps = fmax(st->trail_bps, 4.0);
         int trailing = 0;
+        /* Preserve any previously locked trail stop (ratchet: never loosen after profit). */
+        if (pos->side > 0 && pos->trail_price > stop_eff) {
+            stop_eff = pos->trail_price;
+            trailing = 1;
+        } else if (pos->side < 0 && pos->trail_price > 0.0 &&
+                   (stop_eff <= 0.0 || pos->trail_price < stop_eff)) {
+            stop_eff = pos->trail_price;
+            trailing = 1;
+        }
         if (pos->side > 0) {
             if (mid > pos->best_price) pos->best_price = mid;
         } else {
@@ -770,26 +794,24 @@ static void eval_crypto_locked(Engine *G, int asset, uint64_t now) {
            green position cannot round-trip into a net loss via TRAIL. */
         double entry = pos->entry_price;
         double best = pos->best_price > 0.0 ? pos->best_price : entry;
-        double best_fav_bps = pos->side > 0 ? (best / entry - 1.0) * 10000.0
-                                            : (1.0 - best / entry) * 10000.0;
-        double arm_bps = rt_cost + 4.0;
-        double lock_bps = rt_cost + 2.0;
-        if (best_fav_bps >= arm_bps) {
-            if (pos->side > 0) {
-                double trail_price = best * (1.0 - trail_bps / 10000.0);
-                double lock_price = entry * (1.0 + lock_bps / 10000.0);
-                double candidate = fmax(trail_price, lock_price);
-                if (candidate > stop_eff) { stop_eff = candidate; trailing = 1; }
+        int armed = 0;
+        double candidate = engine_crypto_trail_stop(pos->side, entry, best, trail_bps, rt_cost, &armed);
+        if (armed) {
+            /* Ratchet: keep the tightest trail ever reached, even if volatility widens trail_bps. */
+            if (pos->trail_price <= 0.0 ||
+                (pos->side > 0 && candidate > pos->trail_price) ||
+                (pos->side < 0 && candidate < pos->trail_price)) {
                 pos->trail_price = candidate;
             } else {
-                double trail_price = best * (1.0 + trail_bps / 10000.0);
-                double lock_price = entry * (1.0 - lock_bps / 10000.0);
-                double candidate = fmin(trail_price, lock_price);
+                candidate = pos->trail_price;
+            }
+            if (pos->side > 0) {
+                if (candidate > stop_eff) { stop_eff = candidate; trailing = 1; }
+            } else {
                 if (stop_eff <= 0.0 || candidate < stop_eff) { stop_eff = candidate; trailing = 1; }
-                pos->trail_price = candidate;
             }
         }
-        pos->unrealized = (mid - pos->entry_price) * pos->qty * dir - pos->fees_entry;
+        pos->unrealized = engine_crypto_position_unrealized_locked(G, asset);
         const char *reason = NULL;
         if (pos->side > 0) {
             if (mid <= stop_eff) reason = trailing ? "TRAIL" : "STOP";
@@ -968,13 +990,21 @@ static void eval_option_locked(Engine *G, int asset, uint64_t now) {
         double dirp = pos->side >= 0 ? 1.0 : -1.0;
         double st_m = pos->stop_price, tgt = pos->target_price;
         double trail_pct = p->opt_trail_pct;
+        if (pos->trail_price > st_m) st_m = pos->trail_price;
         if (m > pos->best_price) pos->best_price = m;
         double profit_pct = (pos->entry_price > 0) ? (m - pos->entry_price) / pos->entry_price : 0.0;
-        if (profit_pct >= 0.45 * p->opt_tp_pct) {
-            double trail = pos->best_price * (1.0 - trail_pct);
+        double entry_notional = pos->entry_price * 100.0 * pos->qty;
+        double fee_rt_frac = entry_notional > 0.0 ? 2.0 * pos->fees_entry / entry_notional : 0.0;
+        double protect_frac = fee_rt_frac + 0.02; /* round-trip fees + spread/exit-limit buffer */
+        double arm_frac = fmax(0.45 * p->opt_tp_pct, protect_frac + 0.01);
+        if (profit_pct >= arm_frac) {
+            double trail = fmax(pos->best_price * (1.0 - trail_pct),
+                                pos->entry_price * (1.0 + protect_frac));
+            if (pos->trail_price > 0.0 && trail < pos->trail_price) trail = pos->trail_price;
+            pos->trail_price = trail;
             if (trail > st_m) st_m = trail;
         }
-        pos->unrealized = (m - pos->entry_price) * 100.0 * pos->qty * dirp;
+        pos->unrealized = (m - pos->entry_price) * 100.0 * pos->qty * dirp - 2.0 * pos->fees_entry;
         double hold_s = pos->open_ns && now > pos->open_ns ? (now - pos->open_ns) / 1e9 : 0.0;
         const char *reason = NULL;
         if (m <= st_m) reason = (st_m > pos->stop_price + 1e-9) ? "TRAIL" : "STOP";
@@ -1362,15 +1392,27 @@ void engine_feed_note_msg(Engine *G, int idx) {
 /* Unrealized P&L, risk, AI guardrails                                 */
 /* ------------------------------------------------------------------ */
 
+double engine_crypto_position_unrealized_locked(Engine *G, int asset) {
+    if (asset < 0 || asset >= 3) return 0.0;
+    Position *p = &G->positions[asset];
+    if (p->status != POS_OPEN && p->status != POS_PENDING_EXIT) return 0.0;
+    AssetInfo *ai = &G->assets[asset];
+    double bid = ai->bid, ask = ai->ask, mid = 0.0;
+    if (bid > 0 && ask > 0 && ask >= bid) mid = (bid + ask) * 0.5;
+    else if (ai->last > 0) mid = ai->last;
+    else if (ai->mark > 0) mid = ai->mark;
+    else mid = p->entry_price;
+    double slip = G->cfg->crypto_slippage_bps / 10000.0;
+    double exit_est = p->side > 0 ? (bid > 0 ? bid : mid) * (1.0 - slip)
+                                   : (ask > 0 ? ask : mid) * (1.0 + slip);
+    double gross = (exit_est - p->entry_price) * p->qty * (p->side > 0 ? 1.0 : -1.0);
+    double fee_exit = exit_est * p->qty * (G->cfg->crypto_fee_bps / 10000.0);
+    return gross - p->fees_entry - fee_exit;
+}
+
 double engine_crypto_unrealized_locked(Engine *G) {
     double u = 0.0;
-    for (int a = 0; a < 3; a++) {
-        Position *p = &G->positions[a];
-        if (p->status == POS_OPEN) {
-            double m = G->assets[a].mark > 0 ? G->assets[a].mark : p->entry_price;
-            u += (m - p->entry_price) * p->qty * (p->side > 0 ? 1.0 : -1.0) - p->fees_entry;
-        }
-    }
+    for (int a = 0; a < 3; a++) u += engine_crypto_position_unrealized_locked(G, a);
     return u;
 }
 
@@ -1380,7 +1422,8 @@ double engine_options_unrealized_locked(Engine *G) {
         Position *p = &G->positions[a];
         if (p->status == POS_OPEN || p->status == POS_PENDING_EXIT) {
             double m = p->mark_price > 0 ? p->mark_price : p->entry_price;
-            u += (m - p->entry_price) * 100.0 * p->qty - (p->fees_entry > 0 ? p->fees_entry : 0.0);
+            double fees_rt = 2.0 * (p->fees_entry > 0 ? p->fees_entry : 0.0);
+            u += (m - p->entry_price) * 100.0 * p->qty - fees_rt;
         }
     }
     return u;
