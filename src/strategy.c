@@ -389,10 +389,17 @@ double strategy_effective_threshold(const Policy *p, const StrategyState *st, ui
     double probe_start = p->last_trade_ns;
     if (probe_start <= 0.0) probe_start = now_ns / 1e9 - p->probe_after_s * 0.35;
     double idle = now_ns / 1e9 - probe_start;
-    double frac = p->probe_after_s > 0 ? clampd(idle / p->probe_after_s, 0.0, 1.0) : 0.0;
-    double floor_thr = fmax(p->probe_floor, p->threshold * 0.55);
+    /* Hold the full threshold until the probe window is 70% elapsed, matching
+       probe_due() so every relaxed-threshold entry is also sized as a probe.
+       The floor is kept close to the current threshold so learned/AI tightening
+       is not silently erased by probe decay. */
+    double frac = 0.0;
+    if (p->probe_after_s > 0 && idle > p->probe_after_s * 0.70) {
+        frac = clampd((idle - p->probe_after_s * 0.70) / (p->probe_after_s * 0.30), 0.0, 1.0);
+    }
+    double floor_thr = fmax(p->probe_floor, p->threshold * 0.75);
     /* Inactivity relaxes toward the probe floor, never below it. */
-    double eff = thr - (thr - floor_thr) * frac * 0.75;
+    double eff = thr - (thr - floor_thr) * frac * 0.65;
     if (eff < p->threshold_min) eff = p->threshold_min;
     if (eff > p->threshold_max) eff = p->threshold_max;
     return eff;

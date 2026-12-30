@@ -762,17 +762,31 @@ static void eval_crypto_locked(Engine *G, int asset, uint64_t now) {
         int trailing = 0;
         if (pos->side > 0) {
             if (mid > pos->best_price) pos->best_price = mid;
-            double trigger = pos->entry_price * (1.0 + fabs(pos->target_price - pos->entry_price) / pos->entry_price * 0.45);
-            if (pos->best_price >= trigger) {
-                pos->trail_price = pos->best_price * (1.0 - trail_bps / 10000.0);
-                if (pos->trail_price > stop_eff) { stop_eff = pos->trail_price; trailing = 1; }
-            }
         } else {
             if (mid < pos->best_price || pos->best_price <= 0) pos->best_price = mid;
-            double trigger = pos->entry_price * (1.0 - fabs(pos->entry_price - pos->target_price) / pos->entry_price * 0.45);
-            if (pos->best_price <= trigger) {
-                pos->trail_price = pos->best_price * (1.0 + trail_bps / 10000.0);
-                if (pos->trail_price < stop_eff || stop_eff <= 0) { stop_eff = pos->trail_price; trailing = 1; }
+        }
+        /* Cost-aware trailing stop: arm only once the excursion is clearly net-profitable
+           after round-trip fees+slippage, and keep the stop at or above a lock price so a
+           green position cannot round-trip into a net loss via TRAIL. */
+        double entry = pos->entry_price;
+        double best = pos->best_price > 0.0 ? pos->best_price : entry;
+        double best_fav_bps = pos->side > 0 ? (best / entry - 1.0) * 10000.0
+                                            : (1.0 - best / entry) * 10000.0;
+        double arm_bps = rt_cost + 4.0;
+        double lock_bps = rt_cost + 2.0;
+        if (best_fav_bps >= arm_bps) {
+            if (pos->side > 0) {
+                double trail_price = best * (1.0 - trail_bps / 10000.0);
+                double lock_price = entry * (1.0 + lock_bps / 10000.0);
+                double candidate = fmax(trail_price, lock_price);
+                if (candidate > stop_eff) { stop_eff = candidate; trailing = 1; }
+                pos->trail_price = candidate;
+            } else {
+                double trail_price = best * (1.0 + trail_bps / 10000.0);
+                double lock_price = entry * (1.0 - lock_bps / 10000.0);
+                double candidate = fmin(trail_price, lock_price);
+                if (stop_eff <= 0.0 || candidate < stop_eff) { stop_eff = candidate; trailing = 1; }
+                pos->trail_price = candidate;
             }
         }
         pos->unrealized = (mid - pos->entry_price) * pos->qty * dir - pos->fees_entry;
