@@ -111,7 +111,7 @@ int config_load(const char *path) {
 
     g_cfg.option_fee_per_contract = cfg_double("OPTION_FEE_PER_CONTRACT", 0.65);
     g_cfg.option_slippage_per_contract = cfg_double("OPTION_SLIPPAGE_PER_CONTRACT", 0.01);
-    g_cfg.option_target_dte = cfg_int("OPTION_TARGET_DTE", 4);
+    g_cfg.option_target_dte = cfg_int("OPTION_TARGET_DTE", 0);
     g_cfg.option_chain_refresh_sec = cfg_int("OPTION_CHAIN_REFRESH_SEC", 90);
 
     cfg_str("LLM_MODEL", "opencode/deepseek-v4.1-flash-free", g_cfg.llm_model, sizeof(g_cfg.llm_model));

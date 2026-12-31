@@ -1022,6 +1022,12 @@ static void eval_option_locked(Engine *G, int asset, uint64_t now) {
         else if (m >= tgt) reason = "TAKE_PROFIT";
         else if (score * dirp <= -fmax(p->exit_threshold, 0.1) * 0.85) reason = "SIGNAL_REVERSAL";
         else if (hold_s >= p->opt_max_hold_s) reason = "TIME";
+        int req_dte = G->cfg->option_target_dte;
+        if (req_dte < 0) req_dte = 0;
+        if (req_dte == 0 && !reason && G->next_close_ns && now < G->next_close_ns &&
+            (G->next_close_ns - now) <= 10ULL * 60ULL * 1000000000ULL) {
+            reason = "EOD_FLATTEN";
+        }
         if (!G->market_open) {
             snprintf(st->block_reason, sizeof(st->block_reason), "market closed; holding option position");
             return;
@@ -1092,7 +1098,20 @@ static void eval_option_locked(Engine *G, int asset, uint64_t now) {
         return;
     }
     if (!c_sel->valid || !c_sel->symbol[0]) {
-        snprintf(st->block_reason, sizeof(st->block_reason), "waiting for option chain contract");
+        snprintf(st->block_reason, sizeof(st->block_reason),
+                 G->cfg->option_target_dte == 0 ? "waiting for 0DTE chain contract" : "waiting for option chain contract");
+        return;
+    }
+    int req_dte = G->cfg->option_target_dte;
+    if (req_dte < 0) req_dte = 0;
+    if (c_sel->dte != req_dte) {
+        snprintf(st->block_reason, sizeof(st->block_reason), "contract dte=%d does not match required %dDTE",
+                 c_sel->dte, req_dte);
+        return;
+    }
+    if (req_dte == 0 && G->next_close_ns && now < G->next_close_ns &&
+        (G->next_close_ns - now) <= 15ULL * 60ULL * 1000000000ULL) {
+        snprintf(st->block_reason, sizeof(st->block_reason), "0DTE entries paused 15m before close");
         return;
     }
     if (!sel_ok) {

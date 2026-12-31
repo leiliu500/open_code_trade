@@ -699,16 +699,22 @@ static void rest_refresh_chain_asset(Engine *G, int asset, double spot) {
     if (spot <= 0) return;
     char today[16], exp_gte[16], exp_lte[16];
     today_utc(today, sizeof(today));
-    int target_dte = G->cfg->option_target_dte > 0 ? G->cfg->option_target_dte : 4;
+    int target_dte = G->cfg->option_target_dte;
+    if (target_dte < 0) target_dte = 0;
     date_add_days(target_dte, exp_gte, sizeof(exp_gte));
-    date_add_days(target_dte + 7, exp_lte, sizeof(exp_lte));
+    if (target_dte == 0) {
+        /* Strict same-session 0DTE: query only today's expiration. */
+        date_add_days(0, exp_lte, sizeof(exp_lte));
+    } else {
+        date_add_days(target_dte + 7, exp_lte, sizeof(exp_lte));
+    }
 
     ChainCand cands[2][80];
     int nc[2] = {0, 0};
     static const char types[2] = {'C', 'P'};
     for (int k = 0; k < 2; k++) {
         nc[k] = fetch_contracts(G, asset, types[k], spot, exp_gte, exp_lte, cands[k], 80);
-        if (nc[k] == 0) {
+        if (nc[k] == 0 && target_dte > 0) {
             /* widen window if the target DTE lands on a holiday/weekend gap */
             date_add_days(1, exp_gte, sizeof(exp_gte));
             date_add_days(target_dte + 12, exp_lte, sizeof(exp_lte));
@@ -716,20 +722,35 @@ static void rest_refresh_chain_asset(Engine *G, int asset, double spot) {
         }
     }
     if (nc[0] == 0 && nc[1] == 0) {
-        LOGW("option chain %s: no contracts returned", g_assets[asset]);
+        if (target_dte == 0) {
+            LOGW("option chain %s: no 0DTE contracts for %s (market may be closed/holiday)", g_assets[asset], today);
+            engine_clear_option_contracts(G, asset);
+        } else {
+            LOGW("option chain %s: no contracts returned", g_assets[asset]);
+        }
         return;
     }
-    /* find minimum expiration available among candidates */
+    /* Find the selected expiration. For 0DTE only today's expiration is allowed;
+       for longer target DTE require a future expiration and pick the nearest. */
     char min_exp[16] = "";
     for (int k = 0; k < 2; k++) {
         for (int i = 0; i < nc[k]; i++) {
-            if (!min_exp[0] || strcmp(cands[k][i].expiration, min_exp) < 0) {
-                /* only accept expirations not earlier than tomorrow */
-                if (strcmp(cands[k][i].expiration, today) > 0) snprintf(min_exp, sizeof(min_exp), "%s", cands[k][i].expiration);
+            const char *exp = cands[k][i].expiration;
+            if (target_dte == 0) {
+                if (strcmp(exp, today) != 0) continue;
+            } else {
+                if (strcmp(exp, today) <= 0) continue;
             }
+            if (!min_exp[0] || strcmp(exp, min_exp) < 0) snprintf(min_exp, sizeof(min_exp), "%s", exp);
         }
     }
-    if (!min_exp[0]) return;
+    if (!min_exp[0]) {
+        if (target_dte == 0) {
+            LOGW("option chain %s: no same-day expiry in candidate set for %s", g_assets[asset], today);
+            engine_clear_option_contracts(G, asset);
+        }
+        return;
+    }
     /* collect near-the-money contracts for the selected expiry, sort by distance to spot */
     ChainCand chosen[2][8];
     int nch[2] = {0, 0};
