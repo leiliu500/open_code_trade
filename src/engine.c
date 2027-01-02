@@ -919,7 +919,15 @@ static int option_edge_metrics(Engine *G, int asset, const OptionContract *c, do
     double gamma = fmax(c->gamma, 0.0);
     double expected_spot_move = abs_score * p->expected_move_bps / 10000.0 * spot;
     double delta_eff = fmin(delta + 0.5 * gamma * expected_spot_move, 1.6);
-    double theta_drag = fabs(c->theta) * 0.14; /* ~0.14 trading-day worth of theta */
+    double theta_frac = 0.14; /* ~0.14 trading-day worth of theta for longer DTE */
+    if (G->cfg->option_target_dte <= 0) {
+        /* 0DTE: align theta drag with the configured short max hold instead of
+           charging a multi-hour daily theta over a minutes-long trade. */
+        theta_frac = p->opt_max_hold_s > 0.0 ? p->opt_max_hold_s / 86400.0 : 0.01;
+        if (theta_frac < 0.002) theta_frac = 0.002;
+        if (theta_frac > 0.14) theta_frac = 0.14;
+    }
+    double theta_drag = fabs(c->theta) * theta_frac;
     double exp_opt_move = expected_spot_move * delta_eff + 0.5 * gamma * expected_spot_move * expected_spot_move - theta_drag;
     if (exp_opt_move < 0.0) exp_opt_move = 0.0;
     double exp_edge = exp_opt_move / c->ask * 10000.0;

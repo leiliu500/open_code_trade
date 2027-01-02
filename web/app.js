@@ -7,7 +7,7 @@ const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 const nf0 = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const nf2 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-const TABS = ['overview', 'crypto', 'options', 'agents', 'trades', 'intelligence', 'tune', 'system'];
+const TABS = ['overview', 'crypto', 'options', 'agents', 'trades', 'intelligence', 'tune', 'lottery', 'system'];
 function hashTab() {
   const h = (location.hash || '').replace(/^#/, '');
   return TABS.includes(h) ? h : 'overview';
@@ -431,6 +431,7 @@ function renderView(d) {
     case 'trades': html = renderTrades(d); break;
     case 'intelligence': html = renderIntelligence(d); break;
     case 'tune': html = renderTune(d); break;
+    case 'lottery': html = renderLottery(d); break;
     case 'system': html = renderSystem(d); break;
     default: html = renderOverview(d);
   }
@@ -1283,6 +1284,131 @@ function renderTune(d) {
       </table></div>
       <div class="divider"></div>
       <div class="hint">Crypto cost gate now includes live bid/ask spread; entries skip when spread &gt; 5 bps; probe size is 0.25×. Trailing exits are cost-aware and ratchet only after clearing round-trip fees + slippage.</div>
+    </div>
+  </div>`;
+}
+
+/* ------------------------------------------------------------------ */
+/* LOTTERY PREDICTION REFERENCE                                        */
+/* ------------------------------------------------------------------ */
+
+function lotteryDateLabel(iso) {
+  if (!iso) return '—';
+  const dt = new Date(iso + 'T12:00:00Z');
+  if (isNaN(dt.getTime())) return iso;
+  return dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+}
+
+function renderLottery(d) {
+  const lot = d.lottery || { disclaimer: '', games: [] };
+  const notes = {
+    mega_millions: 'GreedyMaxCover4-H spreads 10 tickets across the high field {32–70} to cover as many different 4-number combinations as possible. No two numbers are consecutive and every ticket spans at least 30 numbers. The Mega Ball cycles through the less-popular high half 13–24.',
+    powerball: 'A deterministic Kronecker walk through the 69-number and 26-number fields, seeded by the draw date (YYYYMMDD). Filters favour distinct numbers, at least three high numbers, no arithmetic progressions, a balanced sum, a Powerball of 14 or higher, and no duplicate tickets.',
+    superlotto_plus: 'A 53-ticket covering wheel built from the high pool 36–47 (excluding round multiples of five). If all five winning main numbers land inside that 10-number pool, the wheel guarantees at least one ticket matches 4 or more main numbers. Mega Numbers cycle through 14–27.',
+  };
+  const notesShort = {
+    mega_millions: 'Coverage-first 10-ticket set: maximize distinct 4-number coverage in the high field, minimize popular-number overlap.',
+    powerball: 'Draw-date seeded low-discrepancy spread with high-field and anti-pattern filters.',
+    superlotto_plus: '53-ticket wheel-first cover: guarantees a ≥4 match if all 5 winners fall in the 10-number pool.',
+  };
+  const cards = (lot.games || []).map(g => {
+    const cls = g.id === 'mega_millions' ? 'lot-mm' : (g.id === 'powerball' ? 'lot-pb' : 'lot-sl');
+    const lines = (g.lines || []).map((l, i) => `<div class="lot-ticket">
+      <div class="lot-ticket-head">
+        <span class="lot-ticket-label">Ticket ${i + 1}</span>
+        ${g.id === 'powerball' ? `<span class="lot-index">index k=${l.index}</span>` : ''}
+      </div>
+      <div class="lot-balls" aria-label="Ticket ${i + 1}">
+        ${(l.mains || []).map(n => `<span class="lot-ball">${n}</span>`).join('')}
+        <span class="lot-plus">+</span>
+        <span class="lot-ball lot-special" title="${esc(g.special_name)}">${l.special}</span>
+        <span class="lot-special-label">${esc(g.special_name)}</span>
+      </div>
+    </div>`).join('');
+    const setOdds = g.outcomes > 0 && g.n_lines > 0 ? g.outcomes / g.n_lines : 0;
+    return `<div class="panel mt lot-game ${cls}">
+      <div class="lot-game-head">
+        <div>
+          <div class="lot-game-name">${esc(g.name)}</div>
+          <div class="lot-game-algo">${esc(g.algorithm)}</div>
+        </div>
+        <div class="lot-draw-pill">
+          <span>Next draw: ${esc(lotteryDateLabel(g.draw_date))}</span>
+          <span class="sub">${esc(g.draw_days)}</span>
+        </div>
+      </div>
+      <div class="panel-body">
+        <div class="lot-facts">
+          <div class="lot-fact">
+            <div class="lot-fact-label">How to play this game</div>
+            <div class="lot-fact-value">Pick 5 numbers ${g.main_min}–${g.main_max} + 1 ${esc(g.special_name)} ${g.special_min}–${g.special_max}</div>
+          </div>
+          <div class="lot-fact">
+            <div class="lot-fact-label">Your set</div>
+            <div class="lot-fact-value">${g.n_lines} tickets · ${fmtUsd(g.total_cost)} total</div>
+            <div class="lot-fact-sub">${fmtUsd(g.ticket_cost)} per ticket</div>
+          </div>
+          <div class="lot-fact">
+            <div class="lot-fact-label">Chance per single ticket</div>
+            <div class="lot-fact-value mono">1 in ${Number(g.outcomes).toLocaleString('en-US')}</div>
+            <div class="lot-fact-sub">Same as every other valid ticket</div>
+          </div>
+          <div class="lot-fact">
+            <div class="lot-fact-label">Chance any of your ${g.n_lines} tickets wins jackpot</div>
+            <div class="lot-fact-value mono">1 in ${Math.round(setOdds).toLocaleString('en-US')}</div>
+            <div class="lot-fact-sub">${g.n_lines} distinct tickets ÷ ${Number(g.outcomes).toLocaleString('en-US')} outcomes</div>
+          </div>
+        </div>
+
+        <div class="section-head" style="margin-top:0;margin-bottom:8px">
+          <div>
+            <div class="section-title" style="font-size:13px">Your numbers — ${esc(g.name)}</div>
+            <div class="section-sub">${esc(notesShort[g.id] || '')}</div>
+          </div>
+        </div>
+        <div class="lot-ticket-grid">${lines || '<div class="empty">No tickets generated</div>'}</div>
+
+        <details class="lot-details">
+          <summary>How these numbers were chosen &amp; what it means</summary>
+          <p>${esc(notes[g.id] || '')}</p>
+          <p><b>Break-even jackpot (no split):</b> ${fmtUsd(g.break_even_jackpot)}. At a jackpot below this level, the ticket's own expected value is below its price even before taxes and sharing.</p>
+          <p><b>Important:</b> this construction does not predict the draw and does not increase the chance of winning. Any other valid set of ${g.n_lines} distinct tickets has the exact same jackpot odds.</p>
+        </details>
+      </div>
+    </div>`;
+  }).join('');
+
+  return `
+  <div class="lot-hero">
+    <div>
+      <div class="lot-hero-title">Lottery reference picks</div>
+      <div class="lot-hero-sub">Easy-to-read number sets for the next scheduled California draws: Mega Millions, Powerball and SuperLotto Plus. Each set is generated by a deterministic mathematical construction described below — not by predicting future draws.</div>
+    </div>
+    <span class="badge amber" style="flex-shrink:0">1/N for every ticket</span>
+  </div>
+
+  ${cards}
+
+  <div class="panel mt">
+    <div class="panel-head"><div><div class="panel-title">Read this first</div><div class="panel-sub">Plain-language explanation of what these sets can and cannot do</div></div></div>
+    <div class="panel-body">
+      <div class="lot-explain-grid">
+        <div class="lot-explain">
+          <div class="lot-explain-title">Every combination has the same chance</div>
+          <div class="lot-explain-body">Lottery draws are independent and uniform. Picking "hot", "cold", "lucky", or algorithm-generated numbers cannot raise the jackpot probability above <b>1 in N</b> per ticket. The wheels and sequences only change how tickets are arranged relative to each other.</div>
+        </div>
+        <div class="lot-explain">
+          <div class="lot-explain-title">What these algorithms actually optimize</div>
+          <div class="lot-explain-body">Coverage of 4-number combinations, spread across the number field, avoiding popular birthday/pattern clusters (jackpot-sharing exposure), and structural constraints. They are useful as systematic ways to <b>spend a fixed budget</b>, not as an edge.</div>
+        </div>
+        <div class="lot-explain">
+          <div class="lot-explain-title">What is not guaranteed</div>
+          <div class="lot-explain-body">No prize, no profit, no improved odds. Even the SuperLotto covering guarantee only activates if all five winning mains fall inside its 10-number pool (about 1 in 6,087 draws), and it guarantees a ≥4-match ticket, not a jackpot.</div>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div class="hint" style="line-height:1.55">${esc(lot.disclaimer || '')}</div>
+      <div class="hint" style="margin-top:6px">Play responsibly. Lottery tickets are entertainment with negative expected value at normal jackpot levels; only spend what you can afford to lose.</div>
     </div>
   </div>`;
 }

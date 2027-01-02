@@ -695,6 +695,45 @@ static void sort_cands_by_dist(ChainCand *c, int n, double spot) {
     }
 }
 
+/* Alpaca's indicative option snapshot feed does not include greeks/IV for same-day
+ * (0DTE) contracts. Synthesize them with a zero-rate Black-Scholes model using
+ * the underlying's realized volatility and time remaining until the session close
+ * so 0DTE contracts can still pass the delta/spread selection and edge gate. */
+static void synth_0dte_greeks(Engine *G, int asset, double spot, double strike, char type,
+                              double *delta, double *gamma, double *theta, double *vega, double *iv) {
+    double vol = 0.20;
+    double secs = 3600.0;
+    pthread_mutex_lock(&G->mu);
+    double vb = G->states[asset].vol_bps;
+    uint64_t now = now_ns();
+    uint64_t close = G->next_close_ns;
+    pthread_mutex_unlock(&G->mu);
+    if (vb > 0.02) {
+        double ann = (vb / 10000.0) * sqrt(252.0 * 6.5 * 3600.0);
+        if (ann > 0.05) vol = ann;
+    }
+    if (vol < 0.08) vol = 0.08;
+    if (vol > 1.50) vol = 1.50;
+    if (close > now) secs = (double)(close - now) / 1e9;
+    if (secs < 60.0) secs = 60.0;
+    if (secs > 8.0 * 3600.0) secs = 8.0 * 3600.0;
+    double T = secs / (365.0 * 24.0 * 3600.0);
+    double sqrtT = sqrt(T);
+    if (strike <= 0.0 || spot <= 0.0 || sqrtT <= 0.0) return;
+    double d1 = (log(spot / strike) + 0.5 * vol * vol * T) / (vol * sqrtT);
+    double d2 = d1 - vol * sqrtT;
+    double nd1 = 0.5 * (1.0 + erf(d1 / sqrt(2.0)));
+    double pdf = exp(-0.5 * d1 * d1) / sqrt(2.0 * 3.14159265358979323846);
+    double g = pdf / (spot * vol * sqrtT);
+    double th = -(spot * pdf * vol / (2.0 * sqrtT)) / 365.0;
+    *delta = (type == 'C') ? nd1 : (nd1 - 1.0);
+    *gamma = g;
+    *theta = th;
+    *vega = spot * pdf * sqrtT / 100.0;
+    *iv = vol;
+    (void)d2;
+}
+
 static void rest_refresh_chain_asset(Engine *G, int asset, double spot) {
     if (spot <= 0) return;
     char today[16], exp_gte[16], exp_lte[16];
@@ -812,7 +851,9 @@ static void rest_refresh_chain_asset(Engine *G, int asset, double spot) {
                 qts = ts_from_field(&pj.dom, lq, "t");
             }
             if (lt && lt->type == J_OBJ) last = jget_num(&pj.dom, lt, "p", 0);
+            int has_gk = 0;
             if (gk && gk->type == J_OBJ) {
+                has_gk = 1;
                 delta = jget_num(&pj.dom, gk, "delta", 0);
                 gamma = jget_num(&pj.dom, gk, "gamma", 0);
                 theta = jget_num(&pj.dom, gk, "theta", 0);
@@ -820,6 +861,10 @@ static void rest_refresh_chain_asset(Engine *G, int asset, double spot) {
             }
             iv = jget_num(&pj.dom, sn, "impliedVolatility", 0);
             if (bp <= 0 || ap <= 0 || ap < bp) continue;
+            if (target_dte == 0 && (!has_gk || fabs(delta) < 1e-9)) {
+                synth_0dte_greeks(G, asset, spot, cc->strike, (k == 0) ? 'C' : 'P',
+                                  &delta, &gamma, &theta, &vega, &iv);
+            }
             if (fabs(delta) < 0.15 || fabs(delta) > 0.90) continue;
             double mid = (bp + ap) * 0.5;
             double spread_bps = (ap - bp) / mid * 10000.0;

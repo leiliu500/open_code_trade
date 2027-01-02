@@ -145,20 +145,21 @@ AI output is parsed as JSON and clamped by deterministic guardrails (threshold d
 
 - **Kraken Derivatives:** unified public WS `wss://uws.kraken.com/v2/public` with `params.asset_class="derivatives"`; ticker subscriptions for `PF_XBTUSD`, `PF_ETHUSD`, `PF_SOLUSD` (no `trades` channel on derivatives). Ticks include bid/ask/last/mark/sizes/volume/funding.
 - **Alpaca IEX stocks:** `wss://stream.data.alpaca.markets/v2/iex` JSON WebSocket for SPY/QQQ trades/quotes.
-- **Alpaca options:** key lacks OPRA entitlement, so the system uses `wss://stream.data.alpaca.markets/v1beta1/indicative` with **MessagePack** client auth/subscribe frames and MessagePack server arrays, plus REST snapshots (`feed=indicative`) and `/v2/options/contracts` chain discovery. If you obtain OPRA entitlement, set `ALPACA_OPTIONS_WS_URL=.../v1beta1/opra` and `ALPACA_OPTIONS_FEED=opra`.
+- **Alpaca options:** key lacks OPRA entitlement, so the system uses `wss://stream.data.alpaca.markets/v1beta1/indicative` with **MessagePack** client auth/subscribe frames and MessagePack server arrays, plus REST snapshots (`feed=indicative`) and `/v2/options/contracts` chain discovery. If you obtain OPRA entitlement, set `ALPACA_OPTIONS_WS_URL=.../v1beta1/opra` and `ALPACA_OPTIONS_FEED=opra`. For 0DTE (`OPTION_TARGET_DTE=0`), the indicative snapshot omits greeks/IV for same-day contracts, so the chain manager synthesizes zero-rate Black-Scholes delta/gamma/theta/IV from realized volatility and time to session close; only today's expiration is eligible and contracts are cleared when no 0DTE chain exists.
 - **Market hours:** options entries/exits wait for `clock.is_open`; stale quotes are rejected. Crypto trades 24/7.
 
 ---
 
 ## Dashboard (`http://127.0.0.1:8787/`)
 
-Tabs: **Overview**, **Crypto**, **Options**, **Agents**, **Trades**, **Intelligence**, **System & Alerts**.
+Tabs: **Overview**, **Crypto**, **Options**, **Agents**, **Trades**, **Intelligence**, **Auto-Tune**, **Lottery**, **System & Alerts**.
 
 - Top bar: mode, market open/closed, risk multiplier/halt, AI status, DB connectivity, uptime, total equity/P&L, alert bell with unread count, live connection indicator.
 - Ticker strip with live prices, scores and open positions (click to jump to sleeve).
 - **Overview:** KPIs, equity curve (total/crypto/options % from initial), sleeve panels, open positions, strategy radar (score vs effective threshold, edge, regime, block reason), AI panel, recent alerts, recent closed trades.
 - **Crypto:** per-asset cards with invented indicator description, score gauge vs effective threshold, block/status reason, regime, edge vs cost gate, spread, volatility, stop/target, min hold/exit threshold, bid/ask, latency, policy weights, component bars, position box, price sparkline.
 - **Options:** Alpaca account/feed/status banner, SPY/QQQ cards with spot, option edge vs cost gate, near-ATM call/put contract chain (strikes, bids/asks, greeks, IV, OI, quote source/age), position/order status.
+- **Lottery:** three game-specific deterministic prediction sets for **Mega Millions** (GreedyMaxCover4-H over high field), **Powerball** (draw-date Kronecker sequence over Z/69 × Z/26 with popularity filters), and **SuperLotto Plus** (53-ticket wheel-first C(10,5,4) covering design), with draw date, cost, outcomes, odds, break-even jackpot and algorithm explanation. Draws are independent uniform random; no predictor can improve 1/N probability.
 - **Agents:** AI banner with manual review buttons, roster cards showing skills/tools/knowledge, per-agent stats (decisions/trades/win rate/P&L or reflections/proposals/applied), attribution, last runs, summaries and memory.
 - **Trades:** filters (all/crypto/options/wins/losses/probes), full closed-trade table (net of fees, return, exit reason, entry→exit score, trade ID) and signal/decision log.
 - **Intelligence:** AI reflection log with applied changes, agent memory feed, guardrail/learning explanation, seeded knowledge base.
@@ -169,7 +170,8 @@ Tabs: **Overview**, **Crypto**, **Options**, **Agents**, **Trades**, **Intellige
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/state` | Full dashboard snapshot (risk, sleeves, assets, strategies, agents, trades, signals, reflections, knowledge, alerts, feeds, equity curve) |
+| GET | `/api/state` | Full dashboard snapshot (risk, sleeves, assets, strategies, agents, trades, signals, reflections, knowledge, alerts, feeds, lottery, equity curve) |
+| GET | `/api/lottery` | Cached deterministic lottery reference predictions and disclaimer |
 | GET | `/api/health` | Liveness, DB connected, market open, AI busy |
 | POST | `/api/ai/reflect` | Queue strategist AI reflection |
 | POST | `/api/ai/risk` | Queue risk-critic AI reflection |

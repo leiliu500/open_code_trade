@@ -654,3 +654,81 @@ table.data.compact td, table.data.compact th { padding: 6px 10px; }
   .comp-row { grid-template-columns: 96px 1fr 42px; }
   .agent-stats { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* ---------------- lottery tab ---------------- */
+
+.lot-hero {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 18px;
+  padding: 18px 20px; border: 1px solid var(--border); border-radius: var(--radius);
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.10), rgba(15, 23, 36, 0.6));
+}
+.lot-hero-title { font-size: 20px; font-weight: 800; letter-spacing: -0.01em; }
+.lot-hero-sub { color: var(--text-2); font-size: 12px; margin-top: 5px; max-width: 840px; line-height: 1.55; }
+
+.lot-game { border-top: 3px solid var(--lot-accent, var(--accent)); }
+.lot-mm { --lot-accent: #38bdf8; }
+.lot-pb { --lot-accent: #f87171; }
+.lot-sl { --lot-accent: #22c55e; }
+
+.lot-game-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  padding: 16px 18px 0;
+}
+.lot-game-name { font-size: 18px; font-weight: 800; letter-spacing: 0.01em; }
+.lot-game-algo { color: var(--text-3); font-size: 11px; margin-top: 3px; }
+.lot-draw-pill {
+  display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px;
+  border-radius: 10px; border: 1px solid var(--border);
+  background: var(--panel-2); color: var(--text);
+  font-size: 12px; font-weight: 700; white-space: nowrap;
+}
+.lot-draw-pill .sub { color: var(--text-3); font-weight: 500; font-size: 10px; }
+
+.lot-facts {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 8px;
+  margin: 14px 0 16px;
+}
+.lot-fact {
+  background: var(--panel-2); border: 1px solid var(--border-soft); border-radius: 10px;
+  padding: 10px 12px;
+}
+.lot-fact-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-3); font-weight: 700; }
+.lot-fact-value { font-size: 13px; font-weight: 700; margin-top: 4px; color: var(--text); }
+.lot-fact-value.mono { font-family: var(--mono); }
+.lot-fact-sub { font-size: 10px; color: var(--text-3); margin-top: 2px; }
+
+.lot-ticket-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(265px, 1fr)); gap: 8px;
+}
+.lot-ticket {
+  border: 1px solid var(--border-soft); border-radius: 10px; padding: 9px 11px;
+  background: rgba(19, 29, 46, 0.65);
+}
+.lot-ticket-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 7px; }
+.lot-ticket-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-3); font-weight: 700; }
+.lot-index { font-size: 10px; color: var(--text-3); font-family: var(--mono); }
+.lot-balls { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.lot-ball {
+  width: 31px; height: 31px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-family: var(--mono); font-size: 12px; font-weight: 800;
+  background: var(--panel-3); border: 1px solid var(--border); color: var(--text);
+}
+.lot-plus { color: var(--text-3); font-weight: 700; font-size: 12px; margin: 0 1px; }
+.lot-special { border-width: 1.5px; }
+.lot-mm .lot-special { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.65); }
+.lot-pb .lot-special { background: rgba(248, 113, 113, 0.18); color: #fca5a5; border-color: rgba(248, 113, 113, 0.65); }
+.lot-sl .lot-special { background: rgba(34, 197, 94, 0.18); color: #86efac; border-color: rgba(34, 197, 94, 0.65); }
+.lot-special-label { font-size: 10px; color: var(--text-3); margin-left: 3px; }
+
+.lot-details {
+  margin-top: 13px; border: 1px solid var(--border-soft); border-radius: 10px;
+  background: var(--panel-2); padding: 9px 12px;
+}
+.lot-details summary { cursor: pointer; font-weight: 700; font-size: 12px; color: var(--text-2); }
+.lot-details p { margin: 8px 0 2px; color: var(--text-2); font-size: 12px; line-height: 1.55; }
+
+.lot-explain-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.lot-explain { border: 1px solid var(--border-soft); border-radius: 10px; padding: 12px; background: var(--panel-2); }
+.lot-explain-title { font-size: 12px; font-weight: 800; margin-bottom: 5px; }
+.lot-explain-body { font-size: 12px; color: var(--text-2); line-height: 1.55; }

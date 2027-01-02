@@ -8,6 +8,7 @@
 #include "strategy.h"
 #include "json.h"
 #include "util.h"
+#include "lottery.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -260,6 +261,8 @@ static int run_selftest(void) {
     selftest_strategies();
     selftest_profit_protection();
     selftest_costs();
+    int lottery_failures = lottery_selftest();
+    check(lottery_failures == 0, "lottery algorithms reproduce reference outputs, constraints and coverage properties (%d failures)", lottery_failures);
     printf("\n========================================\n");
     printf("SELF-TEST: %d passed, %d failed\n", g_tests_passed, g_tests_failed);
     printf("========================================\n");

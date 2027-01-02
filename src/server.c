@@ -6,6 +6,7 @@
 #include "agents.h"
 #include "db.h"
 #include "json.h"
+#include "lottery.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -293,6 +294,45 @@ static void emit_asset(StrBuf *sb, Engine *G, int asset, uint64_t now) {
     sb_append(sb, "]}");
 }
 
+static void emit_lottery_obj(StrBuf *sb) {
+    const LotteryResult *res = lottery_results_cached();
+    sb_append(sb, "{\"disclaimer\":");
+    sb_append_json_str(sb, lottery_disclaimer());
+    sb_append(sb, ",\"games\":[");
+    for (int g = 0; g < LOTTERY_GAMES; g++) {
+        const LotteryResult *r = &res[g];
+        if (g) sb_append(sb, ",");
+        sb_append(sb, "{");
+        ja_key_str(sb, "id", r->id); sb_append(sb, ",");
+        ja_key_str(sb, "name", r->name); sb_append(sb, ",");
+        ja_key_str(sb, "algorithm", r->algorithm); sb_append(sb, ",");
+        ja_key_str(sb, "draw_days", r->draw_days); sb_append(sb, ",");
+        ja_key_str(sb, "draw_date", r->draw_date); sb_append(sb, ",");
+        ja_key_str(sb, "special_name", r->special_name); sb_append(sb, ",");
+        ja_key_int(sb, "main_min", r->main_min); sb_append(sb, ",");
+        ja_key_int(sb, "main_max", r->main_max); sb_append(sb, ",");
+        ja_key_int(sb, "special_min", r->special_min); sb_append(sb, ",");
+        ja_key_int(sb, "special_max", r->special_max); sb_append(sb, ",");
+        ja_key_int(sb, "n_lines", r->n_lines); sb_append(sb, ",");
+        sb_printf(sb, "\"outcomes\":%lld,", r->outcomes);
+        ja_key_num(sb, "ticket_cost", r->ticket_cost); sb_append(sb, ",");
+        ja_key_num(sb, "total_cost", r->ticket_cost * r->n_lines); sb_append(sb, ",");
+        ja_key_num(sb, "break_even_jackpot", r->break_even_jackpot); sb_append(sb, ",");
+        sb_append(sb, "\"lines\":[");
+        for (int i = 0; i < r->n_lines; i++) {
+            if (i) sb_append(sb, ",");
+            sb_append(sb, "{\"mains\":[");
+            for (int j = 0; j < 5; j++) sb_printf(sb, "%s%d", j ? "," : "", r->lines[i].mains[j]);
+            sb_append(sb, "],");
+            ja_key_int(sb, "special", r->lines[i].special); sb_append(sb, ",");
+            ja_key_int(sb, "index", r->lines[i].index);
+            sb_append(sb, "}");
+        }
+        sb_append(sb, "]}");
+    }
+    sb_append(sb, "]}");
+}
+
 static void build_state_json(Engine *G, StrBuf *sb) {
     sb_init(sb);
     uint64_t now = now_ns();
@@ -476,6 +516,11 @@ static void build_state_json(Engine *G, StrBuf *sb) {
         }
         sb_append(sb, "]},");
     }
+
+    /* lottery prediction reference tab */
+    sb_append(sb, "\"lottery\":");
+    emit_lottery_obj(sb);
+    sb_append(sb, ",");
 
     /* latency/cost */
     sb_append(sb, "\"latency\":{");
@@ -811,6 +856,14 @@ static void handle_http(int fd, Engine *G) {
         if (strcmp(path, "/api/state") == 0) {
             StrBuf sb;
             build_state_json(G, &sb);
+            send_response(fd, 200, "application/json; charset=utf-8", sb.data ? sb.data : "{}", sb.len ? sb.len : 2);
+            sb_free(&sb);
+            return;
+        }
+        if (strcmp(path, "/api/lottery") == 0) {
+            StrBuf sb;
+            sb_init(&sb);
+            emit_lottery_obj(&sb);
             send_response(fd, 200, "application/json; charset=utf-8", sb.data ? sb.data : "{}", sb.len ? sb.len : 2);
             sb_free(&sb);
             return;
